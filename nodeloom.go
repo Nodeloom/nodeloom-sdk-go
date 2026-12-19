@@ -147,7 +147,7 @@ func (c *Client) TraceWithControl(agentName string, opts ...TraceOption) (*Trace
 }
 
 // Control returns the in-memory control registry. Useful for tests and custom
-// halt-detection workflows; production callers typically rely on
+// halt detection; production callers typically rely on
 // TraceWithControl returning the halt error directly.
 func (c *Client) Control() *ControlRegistry {
 	return c.registry
@@ -162,18 +162,6 @@ func (c *Client) Metric(name string, value float64, unit string, tags map[string
 		MetricUnit:  unit,
 		MetricTags:  tags,
 		Timestamp:   time.Now().UTC().Format(time.RFC3339Nano),
-	}
-	c.enqueue(event)
-}
-
-// Feedback records a feedback event for a trace.
-func (c *Client) Feedback(traceID string, rating int, comment string) {
-	event := &TelemetryEvent{
-		Type:            EventTypeFeedback,
-		TraceID:         traceID,
-		FeedbackRating:  rating,
-		FeedbackComment: comment,
-		Timestamp:       time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	c.enqueue(event)
 }

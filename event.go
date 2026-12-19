@@ -11,7 +11,6 @@ const (
 	EventTypeSpan       EventType = "span"
 	EventTypeEvent      EventType = "event"
 	EventTypeMetric     EventType = "metric"
-	EventTypeFeedback   EventType = "feedback"
 )
 
 // EventLevel indicates the severity of a standalone event.
@@ -42,26 +41,26 @@ type TelemetryEvent struct {
 	GuardrailSessionID string `json:"guardrail_session_id,omitempty"`
 
 	// trace_end fields
-	Status    TraceStatus    `json:"status,omitempty"`
-	Output    map[string]any `json:"output,omitempty"`
-	ErrorMsg  string         `json:"error,omitempty"`
+	Status   TraceStatus    `json:"status,omitempty"`
+	Output   map[string]any `json:"output,omitempty"`
+	ErrorMsg string         `json:"error,omitempty"`
 
 	// span fields
-	SpanID       string       `json:"span_id,omitempty"`
-	ParentSpanID string       `json:"parent_span_id,omitempty"`
-	Name         string       `json:"name,omitempty"`
-	SpanType     SpanType     `json:"span_type,omitempty"`
-	SpanStatus   TraceStatus  `json:"span_status,omitempty"`
+	SpanID       string         `json:"span_id,omitempty"`
+	ParentSpanID string         `json:"parent_span_id,omitempty"`
+	Name         string         `json:"name,omitempty"`
+	SpanType     SpanType       `json:"span_type,omitempty"`
+	SpanStatus   TraceStatus    `json:"span_status,omitempty"`
 	SpanInput    map[string]any `json:"span_input,omitempty"`
 	SpanOutput   map[string]any `json:"span_output,omitempty"`
-	SpanError    string       `json:"span_error,omitempty"`
-	TokenUsage   *TokenUsage  `json:"token_usage,omitempty"`
-	EndTimestamp string       `json:"end_timestamp,omitempty"`
+	SpanError    string         `json:"span_error,omitempty"`
+	TokenUsage   *TokenUsage    `json:"token_usage,omitempty"`
+	EndTimestamp string         `json:"end_timestamp,omitempty"`
 
 	// event fields
-	EventName  string         `json:"event_name,omitempty"`
-	Level      EventLevel     `json:"level,omitempty"`
-	Data       map[string]any `json:"data,omitempty"`
+	EventName string         `json:"event_name,omitempty"`
+	Level     EventLevel     `json:"level,omitempty"`
+	Data      map[string]any `json:"data,omitempty"`
 
 	// session tracking
 	SessionID string `json:"session_id,omitempty"`
@@ -71,10 +70,6 @@ type TelemetryEvent struct {
 	MetricValue float64           `json:"metric_value,omitempty"`
 	MetricUnit  string            `json:"metric_unit,omitempty"`
 	MetricTags  map[string]string `json:"metric_tags,omitempty"`
-
-	// feedback fields
-	FeedbackRating  int    `json:"rating,omitempty"`
-	FeedbackComment string `json:"comment,omitempty"`
 
 	// prompt tracking
 	PromptTemplate string `json:"prompt_template,omitempty"`
@@ -130,7 +125,7 @@ func (e *TelemetryEvent) marshalJSON() ([]byte, error) {
 			Error:        e.SpanError,
 			TokenUsage:   e.TokenUsage,
 			Timestamp:    e.Timestamp,
-			EndTimestamp:  e.EndTimestamp,
+			EndTimestamp: e.EndTimestamp,
 		})
 	case EventTypeEvent:
 		return json.Marshal(eventWire{
@@ -143,21 +138,13 @@ func (e *TelemetryEvent) marshalJSON() ([]byte, error) {
 		})
 	case EventTypeMetric:
 		return json.Marshal(metricWire{
-			Type:       string(e.Type),
-			TraceID:    e.TraceID,
-			MetricName: e.MetricName,
+			Type:        string(e.Type),
+			TraceID:     e.TraceID,
+			MetricName:  e.MetricName,
 			MetricValue: e.MetricValue,
-			MetricUnit: e.MetricUnit,
-			MetricTags: e.MetricTags,
-			Timestamp:  e.Timestamp,
-		})
-	case EventTypeFeedback:
-		return json.Marshal(feedbackWire{
-			Type:    string(e.Type),
-			TraceID: e.TraceID,
-			Rating:  e.FeedbackRating,
-			Comment: e.FeedbackComment,
-			Timestamp: e.Timestamp,
+			MetricUnit:  e.MetricUnit,
+			MetricTags:  e.MetricTags,
+			Timestamp:   e.Timestamp,
 		})
 	default:
 		return json.Marshal(e)
@@ -204,7 +191,7 @@ type spanWire struct {
 	Error        string         `json:"error,omitempty"`
 	TokenUsage   *TokenUsage    `json:"token_usage,omitempty"`
 	Timestamp    string         `json:"timestamp"`
-	EndTimestamp  string        `json:"end_timestamp"`
+	EndTimestamp string         `json:"end_timestamp"`
 }
 
 type eventWire struct {
@@ -226,19 +213,11 @@ type metricWire struct {
 	Timestamp   string            `json:"timestamp"`
 }
 
-type feedbackWire struct {
-	Type      string `json:"type"`
-	TraceID   string `json:"trace_id"`
-	Rating    int    `json:"rating"`
-	Comment   string `json:"comment,omitempty"`
-	Timestamp string `json:"timestamp"`
-}
-
 // BatchRequest is the top-level payload sent to the NodeLoom ingest API.
 type BatchRequest struct {
-	Events     []json.RawMessage `json:"events"`
-	SDKVersion string            `json:"sdk_version"`
-	SDKLanguage string           `json:"sdk_language"`
+	Events      []json.RawMessage `json:"events"`
+	SDKVersion  string            `json:"sdk_version"`
+	SDKLanguage string            `json:"sdk_language"`
 }
 
 // BatchResponse is the response from the NodeLoom ingest API.
