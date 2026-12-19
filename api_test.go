@@ -2,8 +2,10 @@ package nodeloom
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -15,13 +17,13 @@ func TestApiClient_Request(t *testing.T) {
 			t.Errorf("expected Bearer sdk_testkey, got %s", auth)
 		}
 
-		if r.URL.Path == "/api/workflows" && r.Method == "GET" {
+		if r.URL.Path == "/api/credentials" && r.Method == "GET" {
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode([]map[string]string{{"id": "wf-1"}})
 			return
 		}
 
-		if r.URL.Path == "/api/workflows/wf-1/execute" && r.Method == "POST" {
+		if r.URL.Path == "/api/guardrails/check" && r.Method == "POST" {
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(map[string]string{"executionId": "ex-1"})
 			return
@@ -40,7 +42,7 @@ func TestApiClient_Request(t *testing.T) {
 	client := newApiClient("sdk_testkey", server.URL)
 
 	t.Run("successful GET request", func(t *testing.T) {
-		body, err := client.Request("GET", "/api/workflows?teamId=t1", nil)
+		body, err := client.Request("GET", "/api/credentials?teamId=t1", nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -50,7 +52,7 @@ func TestApiClient_Request(t *testing.T) {
 	})
 
 	t.Run("successful POST request", func(t *testing.T) {
-		body, err := client.Request("POST", "/api/workflows/wf-1/execute", map[string]any{"input": "test"})
+		body, err := client.Request("POST", "/api/guardrails/check", map[string]any{"input": "test"})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -100,7 +102,7 @@ func TestApiClient_RequestJSON(t *testing.T) {
 	client := newApiClient("sdk_test", server.URL)
 
 	var result map[string]string
-	err := client.RequestJSON("GET", "/api/workflows/wf-1", nil, &result)
+	err := client.RequestJSON("GET", "/api/executions/wf-1", nil, &result)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -110,12 +112,11 @@ func TestApiClient_RequestJSON(t *testing.T) {
 }
 
 func TestApiClient_ConvenienceMethods(t *testing.T) {
-	var lastPath string
-	var lastMethod string
+	var got string
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		lastPath = r.URL.RequestURI()
-		lastMethod = r.Method
+		body, _ := io.ReadAll(r.Body)
+		got = strings.TrimSpace(r.Method + " " + r.URL.RequestURI() + " " + string(body))
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte("[]"))
 	}))
@@ -123,46 +124,31 @@ func TestApiClient_ConvenienceMethods(t *testing.T) {
 
 	client := newApiClient("sdk_test", server.URL)
 
-	t.Run("ListWorkflows", func(t *testing.T) {
-		client.ListWorkflows("team-1")
-		if lastPath != "/api/workflows?teamId=team-1" {
-			t.Errorf("unexpected path: %s", lastPath)
-		}
-		if lastMethod != "GET" {
-			t.Errorf("expected GET, got %s", lastMethod)
-		}
-	})
-
-	t.Run("GetWorkflow", func(t *testing.T) {
-		client.GetWorkflow("wf-1")
-		if lastPath != "/api/workflows/wf-1" {
-			t.Errorf("unexpected path: %s", lastPath)
-		}
-	})
-
-	t.Run("ExecuteWorkflow", func(t *testing.T) {
-		client.ExecuteWorkflow("wf-1", map[string]any{"q": "test"})
-		if lastPath != "/api/workflows/wf-1/execute" {
-			t.Errorf("unexpected path: %s", lastPath)
-		}
-		if lastMethod != "POST" {
-			t.Errorf("expected POST, got %s", lastMethod)
-		}
-	})
-
-	t.Run("GetExecution", func(t *testing.T) {
-		client.GetExecution("ex-1")
-		if lastPath != "/api/executions/ex-1" {
-			t.Errorf("unexpected path: %s", lastPath)
-		}
-	})
-
-	t.Run("ListCredentials", func(t *testing.T) {
-		client.ListCredentials("team-1")
-		if lastPath != "/api/credentials?teamId=team-1" {
-			t.Errorf("unexpected path: %s", lastPath)
-		}
-	})
+	cases := []struct {
+		name, want string
+		call       func() ([]byte, error)
+	}{
+		{"ListExecutions", "GET /api/executions/team/team%2F1?page=0&size=20", func() ([]byte, error) { return client.ListExecutions("team/1", 0, 20) }},
+		{"GetExecution", "GET /api/executions/e%201", func() ([]byte, error) { return client.GetExecution("e 1") }},
+		{"ListCredentials", "GET /api/credentials?teamId=t", func() ([]byte, error) { return client.ListCredentials("t") }},
+		{"GetCosts", "GET /api/sdk/v1/costs?agentId=a", func() ([]byte, error) { return client.GetCosts("agentId=a") }},
+		{"GetMetrics", "GET /api/sdk/v1/metrics", func() ([]byte, error) { return client.GetMetrics("") }},
+		{"GetGuardrailConfig", "GET /api/sdk/v1/agents/my%20agent/guardrails", func() ([]byte, error) { return client.GetGuardrailConfig("my agent") }},
+		{"ListPasses", "GET /api/gateway/team/t/passes", func() ([]byte, error) { return client.ListPasses("t") }},
+		{"StopPass", `POST /api/gateway/team/t/passes/p/stop {"reason":"leaked"}`, func() ([]byte, error) { return client.StopPass("t", "p", "leaked") }},
+		{"StopPass without a reason", "POST /api/gateway/team/t/passes/p/stop {}", func() ([]byte, error) { return client.StopPass("t", "p", "") }},
+		{"ListRequests", "GET /api/gateway/team/t/requests?outcome=BLOCKED", func() ([]byte, error) { return client.ListRequests("t", "outcome=BLOCKED") }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := tc.call(); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("got  %s\nwant %s", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestClient_Api(t *testing.T) {

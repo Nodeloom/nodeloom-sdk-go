@@ -24,7 +24,7 @@ const (
 //
 // Use errors.Is to detect halt without needing a type assertion. Use
 // errors.As to recover the AgentHaltedError detail (reason, source, revision).
-var ErrAgentHalted = errors.New("agent halted by NodeLoom control plane")
+var ErrAgentHalted = errors.New("agent halted by NodeLoom")
 
 // AgentHaltedError carries the resolved control payload alongside ErrAgentHalted
 // so callers can log the reason and source.

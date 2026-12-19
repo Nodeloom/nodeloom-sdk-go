@@ -1,6 +1,12 @@
 # NodeLoom Go SDK
 
-Go SDK for instrumenting AI agents and sending telemetry to [NodeLoom](https://nodeloom.io).
+[NodeLoom](https://nodeloom.io) is a firewall for AI keys. Your apps and agents get a pass instead of the real key, with spending, model and tool limits, and you can shut a pass off at once.
+
+You do not need this SDK to use a pass: any OpenAI or Claude client works (see [Use a pass](#use-a-pass)). The SDK adds three things:
+
+- **Agent activity**: see each agent run, its model calls, tool calls and token usage in NodeLoom
+- **Guardrail checks**: check text for prompt injection, personal data and your own rules
+- **Remote stop**: an agent you stop in NodeLoom can no longer start new runs
 
 ## Features
 
@@ -45,15 +51,44 @@ func main() {
             },
         }),
     )
-    span.SetOutput(map[string]any{"text": "NodeLoom is an AI agent operations platform."})
+    span.SetOutput(map[string]any{"text": "NodeLoom is a firewall for AI keys."})
     span.SetTokenUsage(15, 20, "gpt-5.6-terra")
     span.End()
 
     trace.End(nodeloom.StatusSuccess, nodeloom.WithOutput(map[string]any{
-        "response": "NodeLoom is an AI agent operations platform.",
+        "response": "NodeLoom is a firewall for AI keys.",
     }))
 }
 ```
+
+## Use a pass
+
+Create a pass in NodeLoom, then change the key and the address in the client you already use. Nothing else changes, and the real key never reaches your app.
+
+```go
+import (
+    "github.com/anthropics/anthropic-sdk-go"
+    anthropicoption "github.com/anthropics/anthropic-sdk-go/option"
+    "github.com/openai/openai-go/v3"
+    "github.com/openai/openai-go/v3/option"
+)
+
+openaiClient := openai.NewClient(
+    option.WithBaseURL("https://api.nodeloom.io/gw/openai/v1/"),
+    option.WithAPIKey("nlp_your_pass"),
+)
+claudeClient := anthropic.NewClient(
+    anthropicoption.WithBaseURL("https://api.nodeloom.io/gw/anthropic/"),
+    anthropicoption.WithAPIKey("nlp_your_pass"),
+)
+```
+
+| Provider | Address |
+|----------|---------|
+| OpenAI | `https://api.nodeloom.io/gw/openai/v1` |
+| Claude | `https://api.nodeloom.io/gw/anthropic` |
+
+If you host NodeLoom yourself, use your own address instead of `https://api.nodeloom.io`. A pass (`nlp_...`) is for model and tool calls. The SDK itself uses an API token (`sdk_...`).
 
 ## Traces and Spans
 
@@ -83,12 +118,10 @@ childSpan.End()
 parentSpan.End()
 ```
 
-### Standalone Events
+### Custom Metrics
 
 ```go
-client.Event("guardrail_triggered", nodeloom.LevelWarn, map[string]any{
-    "rule": "pii_detected",
-})
+client.Metric("answer_seconds", 1.8, "s", map[string]string{"region": "eu"})
 ```
 
 ### Error Handling
@@ -111,6 +144,48 @@ span.SetMetadata(map[string]any{"model_version": "latest"})
 
 All span methods are thread-safe.
 
+## Guardrail Checks
+
+```go
+// The team is taken from your API token, so the first argument can be empty.
+body, err := client.Api().CheckGuardrails("", map[string]any{
+    "text":                  userInput,
+    "detectPromptInjection": true,
+    "redactPii":             true,
+    "agentName":             "my-agent",
+})
+```
+
+The answer is JSON. Do not send the text to the model when `passed` is `false`.
+
+The check runs on the text you send. It does not look at anything you do not pass to it.
+
+## Remote Stop
+
+When someone stops an agent, or the whole team, in NodeLoom, the SDK learns about it with the next batch of activity or within 60 seconds, and `TraceWithControl` returns `ErrAgentHalted` when the agent starts a new trace:
+
+```go
+trace, err := client.TraceWithControl("my-agent")
+if errors.Is(err, nodeloom.ErrAgentHalted) {
+    return err // the agent was stopped
+}
+defer trace.End(nodeloom.StatusSuccess)
+```
+
+`Trace` does not return an error. Check `trace.IsHalted()` when you use it.
+
+A program that has just started does not know about an earlier stop until its first batch. Call `client.Api().GetAgentControl("my-agent")` first if that matters.
+
+This stops agents that use the SDK to start their runs. To cut off model access no matter what the agent does, stop its pass. New calls are refused at once, and answers that are still running are cut off within seconds. The API token needs the Operator role for this:
+
+```go
+_, err := client.Api().StopPass(teamID, passID, "Key may have leaked")
+```
+
+## API Access
+
+`client.Api()` reads data from NodeLoom: agent runs, passes, calls, costs, metrics and stored keys (names only, never the key). An API token can read, run guardrail checks, report activity, and stop agents and passes. It cannot change anything else, so an agent that is taken over cannot lift its own limits. Make changes in the NodeLoom app.
+
 ## Configuration
 
 ```go
@@ -132,6 +207,7 @@ defer client.Close()
 | `WithAgentVersion` | `""` | Version string for the agent |
 | `WithBatchSize` | `100` | Max events per batch |
 | `WithFlushInterval` | `5s` | Duration between automatic flushes |
+| `WithControlPollInterval` | `60s` | Time between checks for a remote stop, 0 to turn them off |
 | `WithMaxQueueSize` | `10,000` | Max queued events before dropping |
 
 ## Running Tests

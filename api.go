@@ -12,7 +12,10 @@ import (
 )
 
 // ApiClient provides authenticated access to the NodeLoom REST API.
-// SDK tokens can now authenticate against all /api/** endpoints.
+//
+// SDK tokens can read, run guardrail checks and stop things.
+// They cannot change anything else, so an agent that is taken over cannot lift
+// its own limits. Use the NodeLoom app for changes.
 type ApiClient struct {
 	httpClient *http.Client
 	endpoint   string
@@ -45,7 +48,7 @@ func (e *ApiError) Error() string {
 }
 
 // Request makes an authenticated HTTP request to the NodeLoom API.
-// The path should include query parameters if needed (e.g., "/api/workflows?teamId=...").
+// The path should include query parameters if needed (e.g., "/api/credentials?teamId=...").
 // Pass nil for body on GET/DELETE requests.
 func (a *ApiClient) Request(method, path string, body any) ([]byte, error) {
 	reqURL := a.endpoint + path
@@ -99,44 +102,26 @@ func (a *ApiClient) RequestJSON(method, path string, body any, dest any) error {
 
 // ── Convenience Methods ─────────────────────────────────────
 
-// ListWorkflows lists all workflows for a team.
-func (a *ApiClient) ListWorkflows(teamID string) ([]byte, error) {
-	return a.Request("GET", "/api/workflows?teamId="+url.QueryEscape(teamID), nil)
-}
-
-// GetWorkflow gets a workflow by ID.
-func (a *ApiClient) GetWorkflow(workflowID string) ([]byte, error) {
-	return a.Request("GET", "/api/workflows/"+url.QueryEscape(workflowID), nil)
-}
-
-// ExecuteWorkflow triggers a workflow execution.
-func (a *ApiClient) ExecuteWorkflow(workflowID string, input map[string]any) ([]byte, error) {
-	if input == nil {
-		input = map[string]any{}
-	}
-	return a.Request("POST", "/api/workflows/"+url.QueryEscape(workflowID)+"/execute", input)
-}
-
-// ListExecutions lists executions for a team.
+// ListExecutions lists the agent runs of a team. The runs are in "content".
 func (a *ApiClient) ListExecutions(teamID string, page, size int) ([]byte, error) {
-	return a.Request("GET", fmt.Sprintf("/api/executions?teamId=%s&page=%d&size=%d",
-		url.QueryEscape(teamID), page, size), nil)
+	return a.Request("GET", fmt.Sprintf("/api/executions/team/%s?page=%d&size=%d",
+		url.PathEscape(teamID), page, size), nil)
 }
 
-// GetExecution gets an execution by ID.
+// GetExecution gets one agent run with its steps.
 func (a *ApiClient) GetExecution(executionID string) ([]byte, error) {
-	return a.Request("GET", "/api/executions/"+url.QueryEscape(executionID), nil)
+	return a.Request("GET", "/api/executions/"+url.PathEscape(executionID), nil)
 }
 
-// ListCredentials lists credentials for a team.
+// ListCredentials lists the stored keys of a team. The keys themselves are never returned.
 func (a *ApiClient) ListCredentials(teamID string) ([]byte, error) {
 	return a.Request("GET", "/api/credentials?teamId="+url.QueryEscape(teamID), nil)
 }
 
 // CheckGuardrails runs guardrail checks on text content.
 //
-// When the request body includes ``agentName`` and the response carries a
-// ``guardrailSessionId``, the client caches the id in the control registry so
+// When the request body includes agentName and the response carries a
+// guardrailSessionId, the client caches the id in the control registry so
 // subsequent traces attach it for HARD-mode required-guardrail enforcement.
 //
 // teamID is optional when the SDK token is configured — the backend infers
@@ -173,7 +158,7 @@ func (a *ApiClient) CheckGuardrails(teamID string, body map[string]any) ([]byte,
 // When the client was built with a control registry, the payload is also
 // merged into the registry so subsequent traces immediately observe halt state.
 func (a *ApiClient) GetAgentControl(agentName string) (*AgentControlPayload, error) {
-	body, err := a.Request("GET", "/api/sdk/v1/agents/"+url.QueryEscape(agentName)+"/control", nil)
+	body, err := a.Request("GET", "/api/sdk/v1/agents/"+url.PathEscape(agentName)+"/control", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -187,32 +172,10 @@ func (a *ApiClient) GetAgentControl(agentName string) (*AgentControlPayload, err
 	return &payload, nil
 }
 
-// ── Feedback ────────────────────────────────────────────────
-
-// SubmitFeedback submits feedback for an execution.
-func (a *ApiClient) SubmitFeedback(body map[string]any) ([]byte, error) {
-	return a.Request("POST", "/api/sdk/v1/feedback", body)
-}
-
-// ListFeedback lists feedback. Pass params as query string.
-func (a *ApiClient) ListFeedback(params string) ([]byte, error) {
-	path := "/api/sdk/v1/feedback"
-	if params != "" {
-		path += "?" + params
-	}
-	return a.Request("GET", path, nil)
-}
-
-// ── Sentiment ───────────────────────────────────────────────
-
-// AnalyzeSentiment analyzes text sentiment.
-func (a *ApiClient) AnalyzeSentiment(body map[string]any) ([]byte, error) {
-	return a.Request("POST", "/api/sdk/v1/sentiment", body)
-}
-
 // ── Costs ───────────────────────────────────────────────────
 
-// GetCosts returns cost summary.
+// GetCosts returns the cost summary. Query parameters: agentId, from and to, as
+// ISO 8601 times with a time zone, for example 2026-01-01T00:00:00Z.
 func (a *ApiClient) GetCosts(params string) ([]byte, error) {
 	path := "/api/sdk/v1/costs"
 	if params != "" {
@@ -221,84 +184,46 @@ func (a *ApiClient) GetCosts(params string) ([]byte, error) {
 	return a.Request("GET", path, nil)
 }
 
-// ── Webhooks ────────────────────────────────────────────────
+// ── Guardrails and metrics ──────────────────────────────────
 
-// RegisterWebhook registers an alert webhook.
-func (a *ApiClient) RegisterWebhook(body map[string]any) ([]byte, error) {
-	return a.Request("POST", "/api/sdk/v1/alerts/webhooks", body)
+// GetGuardrailConfig gets the current guardrail config for an SDK agent (read-only, change it in the NodeLoom app).
+func (a *ApiClient) GetGuardrailConfig(agentName string) ([]byte, error) {
+	return a.Request("GET", "/api/sdk/v1/agents/"+url.PathEscape(agentName)+"/guardrails", nil)
 }
 
-// ListWebhooks lists registered webhooks.
-func (a *ApiClient) ListWebhooks() ([]byte, error) {
-	return a.Request("GET", "/api/sdk/v1/alerts/webhooks", nil)
-}
-
-// DeleteWebhook deletes a webhook.
-func (a *ApiClient) DeleteWebhook(webhookID string) ([]byte, error) {
-	return a.Request("DELETE", "/api/sdk/v1/alerts/webhooks/"+url.QueryEscape(webhookID), nil)
-}
-
-// ── Prompts ─────────────────────────────────────────────────
-
-// CreatePrompt creates a prompt template version.
-func (a *ApiClient) CreatePrompt(body map[string]any) ([]byte, error) {
-	return a.Request("POST", "/api/sdk/v1/prompts", body)
-}
-
-// GetPrompt gets a prompt template by name. Pass version as query param.
-func (a *ApiClient) GetPrompt(name string, params string) ([]byte, error) {
-	path := "/api/sdk/v1/prompts/" + url.QueryEscape(name)
+// GetMetrics gets custom metrics aggregation.
+func (a *ApiClient) GetMetrics(params string) ([]byte, error) {
+	path := "/api/sdk/v1/metrics"
 	if params != "" {
 		path += "?" + params
 	}
 	return a.Request("GET", path, nil)
 }
 
-// ListPrompts lists all prompt templates.
-func (a *ApiClient) ListPrompts() ([]byte, error) {
-	return a.Request("GET", "/api/sdk/v1/prompts", nil)
+// ── Key firewall ────────────────────────────────────────────
+
+// ListPasses lists the passes of a team with their limits and what they spent.
+func (a *ApiClient) ListPasses(teamID string) ([]byte, error) {
+	return a.Request("GET", "/api/gateway/team/"+url.PathEscape(teamID)+"/passes", nil)
 }
 
-// ── Red Team ────────────────────────────────────────────────
-
-// StartRedTeamScan starts a red team scan.
-func (a *ApiClient) StartRedTeamScan(body map[string]any) ([]byte, error) {
-	return a.Request("POST", "/api/sdk/v1/redteam/scan", body)
+// StopPass stops a pass at once. Answers that are still running are cut off.
+// Only a team admin can start it again, in the NodeLoom app. The reason is
+// shown to your team and may be empty.
+func (a *ApiClient) StopPass(teamID, passID, reason string) ([]byte, error) {
+	body := map[string]string{}
+	if reason != "" {
+		body["reason"] = reason
+	}
+	return a.Request("POST", "/api/gateway/team/"+url.PathEscape(teamID)+
+		"/passes/"+url.PathEscape(passID)+"/stop", body)
 }
 
-// GetRedTeamScan gets scan status and results.
-func (a *ApiClient) GetRedTeamScan(scanID string) ([]byte, error) {
-	return a.Request("GET", "/api/sdk/v1/redteam/scan/"+url.QueryEscape(scanID), nil)
-}
-
-// ── Evaluation ──────────────────────────────────────────────
-
-// TriggerEvaluation triggers LLM evaluation for an execution.
-func (a *ApiClient) TriggerEvaluation(body map[string]any) ([]byte, error) {
-	return a.Request("POST", "/api/sdk/v1/evaluate", body)
-}
-
-// ── Metrics ─────────────────────────────────────────────────
-
-// SetCallbackUrl registers a callback URL for red team testing of an SDK agent.
-func (a *ApiClient) SetCallbackUrl(agentName string, callbackUrl string) ([]byte, error) {
-	return a.Request("POST", "/api/sdk/v1/agents/"+url.QueryEscape(agentName)+"/callback",
-		map[string]any{"callback_url": callbackUrl})
-}
-
-// RemoveCallbackUrl removes the callback URL for an SDK agent.
-func (a *ApiClient) RemoveCallbackUrl(agentName string) ([]byte, error) {
-	return a.Request("DELETE", "/api/sdk/v1/agents/"+url.QueryEscape(agentName)+"/callback", nil)
-}
-
-// GetGuardrailConfig gets the current guardrail config for an SDK agent (read-only, configure via NodeLoom UI).
-func (a *ApiClient) GetGuardrailConfig(agentName string) ([]byte, error) {
-	return a.Request("GET", "/api/sdk/v1/agents/"+url.QueryEscape(agentName)+"/guardrails", nil)
-}
-
-// GetMetrics gets custom metrics aggregation.
-func (a *ApiClient) GetMetrics(params string) ([]byte, error) {
-	path := "/api/sdk/v1/metrics"
+// ListRequests lists calls made with passes, newest first, in "items". Query
+// parameters: passId, outcome (ALLOWED, BLOCKED, WAITING, FAILED or CUT_OFF),
+// page and size.
+func (a *ApiClient) ListRequests(teamID, params string) ([]byte, error) {
+	path := "/api/gateway/team/" + url.PathEscape(teamID) + "/requests"
 	if params != "" {
 		path += "?" + params
 	}
