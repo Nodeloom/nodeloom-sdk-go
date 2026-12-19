@@ -176,7 +176,7 @@ defer trace.End(nodeloom.StatusSuccess)
 
 A program that has just started does not know about an earlier stop until its first batch. Call `client.Api().GetAgentControl("my-agent")` first if that matters.
 
-This stops agents that use the SDK to start their runs. To cut off model access no matter what the agent does, stop its pass. New calls are refused at once, and answers that are still running are cut off within seconds:
+This stops agents that use the SDK to start their runs. To cut off model access no matter what the agent does, stop its pass. New calls are refused at once, and answers that are still running are cut off within seconds. The API token needs the Operator role for this:
 
 ```go
 _, err := client.Api().StopPass(teamID, passID, "Key may have leaked")
