@@ -1,9 +1,10 @@
 # NodeLoom Go SDK
 
-[NodeLoom](https://nodeloom.io) is a firewall for AI keys. Your apps and agents get a pass instead of the real key, with spending, model and tool limits, and you can shut a pass off at once.
+[NodeLoom](https://nodeloom.io) is a firewall for AI agents. It limits what they may spend and do, keeps your provider keys out of their reach, and asks a person before something important happens.
 
-You do not need this SDK to use a pass: any OpenAI or Claude client works (see [Use a pass](#use-a-pass)). The SDK adds three things:
+You do not need this SDK to use a pass: any OpenAI or Claude client works (see [Use a pass](#use-a-pass)). The SDK adds four things:
 
+- **Ask a person**: one line before a payment or a delete, and your app goes on or stops
 - **Agent activity**: see each agent run, its model calls, tool calls and token usage in NodeLoom
 - **Guardrail checks**: check text for prompt injection, personal data and your own rules
 - **Remote stop**: an agent you stop in NodeLoom can no longer start new runs
@@ -51,12 +52,12 @@ func main() {
             },
         }),
     )
-    span.SetOutput(map[string]any{"text": "NodeLoom is a firewall for AI keys."})
+    span.SetOutput(map[string]any{"text": "NodeLoom is a firewall for AI agents."})
     span.SetTokenUsage(15, 20, "gpt-5.6-terra")
     span.End()
 
     trace.End(nodeloom.StatusSuccess, nodeloom.WithOutput(map[string]any{
-        "response": "NodeLoom is a firewall for AI keys.",
+        "response": "NodeLoom is a firewall for AI agents.",
     }))
 }
 ```
@@ -89,6 +90,29 @@ claudeClient := anthropic.NewClient(
 | Claude | `https://api.nodeloom.io/gw/anthropic` |
 
 If you host NodeLoom yourself, use your own address instead of `https://api.nodeloom.io`. A pass (`nlp_...`) is for model and tool calls. The SDK itself uses an API token (`sdk_...`).
+
+## Ask a person
+
+Give your app a pass and set two variables: `NODELOOM_PASS`, and `NODELOOM_ENDPOINT` if you host NodeLoom yourself.
+
+```go
+// Reads NODELOOM_PASS and NODELOOM_ENDPOINT
+answer, err := nodeloom.Ask(ctx, "send_payment", map[string]any{"amount": 4200, "recipient": "ACME"})
+if err != nil {
+    return err
+}
+if answer.Approved() {
+    sendPayment(4200, "ACME")
+}
+```
+
+The rules and policies of your team answer at once, or a person decides in NodeLoom or Slack, and sees every detail you send. The call waits until then. Without a decision the request expires after 24 hours.
+
+Only `approved` means yes. The status can also be `refused` or `expired`, and problems such as a stopped pass raise an error. Rules for an action start with `app/`, like `app/send_payment`.
+
+Each call is a question of its own. If your app may restart while it waits, set `nodeloom.WithAskKey("invoice-1093")`: asking again with the same key and details returns to the first question. A deadline on the context limits how long you wait, and asking again with the same key picks the question up later.
+
+`NewPassClient(token, endpoint)` takes the pass and the address from your code instead.
 
 ## Traces and Spans
 
