@@ -242,6 +242,10 @@ defer client.Close()
 go test ./...
 ```
 
+## Releasing
+
+Raise `SDKVersion` in `config.go` and write the notes in `release-notes/<version>.md` in the same change: plain sentences, each change on a line starting with `- `, no commit titles. CI checks them with `scripts/check-release-notes.sh`, and the release uses them as the GitHub release notes.
+
 ## License
 
 MIT
