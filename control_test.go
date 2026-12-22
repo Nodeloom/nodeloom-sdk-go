@@ -139,22 +139,76 @@ func TestControlRegistry_ClampsNonsensicalTTL(t *testing.T) {
 	}
 }
 
-func TestControlRegistry_AgentSourceDoesNotClearTeamHalt(t *testing.T) {
+func TestControlRegistry_StaleAgentSourceDoesNotClearTeamHalt(t *testing.T) {
 	r := NewControlRegistry()
 	r.Update(&AgentControlPayload{
 		AgentName: "agent-1", Halted: true, HaltSource: HaltSourceTeam,
-		HaltReason: "incident", Revision: 1_000_000,
+		HaltReason: "incident", Revision: 2_000_000,
 	})
-	// Even with a higher revision, an agent-source payload must not clear team halt.
+	// A piggy-backed response from before the stop arrives late. Its revision
+	// is lower (the team revision dominates), so it must not clear the stop.
 	r.Update(&AgentControlPayload{
-		AgentName: "agent-1", Halted: false, HaltSource: HaltSourceAgent, Revision: 2_000_000,
+		AgentName: "agent-1", Halted: false, HaltSource: HaltSourceAgent, Revision: 1_000_007,
 	})
-	snap := r.Snapshot("agent-1")
-	if !snap.Halted {
-		t.Errorf("team halt cleared by agent-source payload; should not be")
+	r.Update(&AgentControlPayload{
+		AgentName: "agent-2", Halted: false, HaltSource: HaltSourceNone, Revision: 1_999_999,
+	})
+	for _, name := range []string{"agent-1", "agent-2", "unknown"} {
+		snap := r.Snapshot(name)
+		if !snap.Halted || snap.HaltSource != HaltSourceTeam {
+			t.Errorf("%s: team stop cleared by a stale payload; got %+v", name, snap)
+		}
 	}
-	if snap.HaltSource != HaltSourceTeam {
-		t.Errorf("source should still be 'team'; got %q", snap.HaltSource)
+}
+
+func TestControlRegistry_TeamHaltThenResume(t *testing.T) {
+	// These are the payloads the backend sends: while the team is stopped the
+	// source is "team"; once resumed it is "none", or "agent" if the agent
+	// itself is still stopped. The team revision goes up on resume.
+	for _, tc := range []struct {
+		name       string
+		resume     AgentControlPayload
+		wantHalted bool
+		wantSource string
+	}{
+		{"resumed to none", AgentControlPayload{AgentName: "agent-1", Halted: false, HaltSource: HaltSourceNone, Revision: 3_000_000}, false, HaltSourceNone},
+		{"resumed but agent still stopped", AgentControlPayload{AgentName: "agent-1", Halted: true, HaltSource: HaltSourceAgent, HaltReason: "own stop", Revision: 3_000_001}, true, HaltSourceAgent},
+		{"resumed, other agent reports", AgentControlPayload{AgentName: "agent-2", Halted: false, HaltSource: HaltSourceNone, Revision: 3_000_000}, false, HaltSourceNone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewControlRegistry()
+			r.Update(&AgentControlPayload{AgentName: "agent-1", Halted: false, HaltSource: HaltSourceNone, Revision: 1_000_000})
+			r.Update(&AgentControlPayload{
+				AgentName: "agent-1", Halted: true, HaltSource: HaltSourceTeam,
+				HaltReason: "incident", Revision: 2_000_000,
+			})
+			if !r.IsHalted("agent-1") {
+				t.Fatalf("expected team stop to apply")
+			}
+
+			r.Update(&tc.resume)
+
+			if r.IsHalted("unknown-agent") {
+				t.Errorf("team stop still applies to other agents after resume")
+			}
+			snap := r.Snapshot("agent-1")
+			if tc.resume.AgentName == "agent-1" {
+				if snap.Halted != tc.wantHalted || snap.HaltSource != tc.wantSource {
+					t.Errorf("agent-1 after resume: got halted=%v source=%q", snap.Halted, snap.HaltSource)
+				}
+			} else if snap.Halted {
+				t.Errorf("agent-1 still halted after team resume: %+v", snap)
+			}
+
+			// A late team-stop payload from before the resume is ignored.
+			r.Update(&AgentControlPayload{
+				AgentName: "agent-1", Halted: true, HaltSource: HaltSourceTeam,
+				HaltReason: "incident", Revision: 2_000_000,
+			})
+			if r.IsHalted("unknown-agent") {
+				t.Errorf("stale team stop re-applied after resume")
+			}
+		})
 	}
 }
 

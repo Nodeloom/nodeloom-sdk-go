@@ -9,6 +9,9 @@
 //	defer client.Close()
 //
 //	trace := client.Trace("my-agent", nodeloom.WithInput(map[string]any{"query": "..."}))
+//	if trace.IsHalted() {
+//		return // The agent was stopped in NodeLoom; do not start new work.
+//	}
 //	span := trace.Span("openai-call", nodeloom.SpanTypeLLM)
 //	span.SetOutput(result)
 //	span.SetTokenUsage(150, 200, "gpt-5.6-terra")
@@ -35,6 +38,10 @@ type Client struct {
 	registry  *ControlRegistry
 	poller    *controlPoller
 	closed    bool
+
+	// haltWarned holds agent names already warned about by Trace, so a
+	// stopped agent logs once instead of on every call.
+	haltWarned sync.Map
 }
 
 // New creates a new NodeLoom client with the given API key and options.
@@ -76,11 +83,19 @@ func New(apiKey string, opts ...Option) *Client {
 // when the agent execution completes.
 //
 // When the agent has been halted by the NodeLoom backend (per-agent or
-// team-wide), Trace returns a non-nil halted Trace alongside an
-// AgentHaltedError. Callers should check for ErrAgentHalted via
-// errors.Is and refuse to proceed.
+// team-wide), Trace returns a non-nil halted Trace and logs a warning once per agent. Callers should check
+// trace.IsHalted() and refuse to proceed, or use TraceWithControl to get the
+// AgentHaltedError.
 func (c *Client) Trace(agentName string, opts ...TraceOption) *Trace {
-	t, _ := c.TraceWithControl(agentName, opts...)
+	t, err := c.TraceWithControl(agentName, opts...)
+	if err != nil {
+		if _, warned := c.haltWarned.LoadOrStore(agentName, struct{}{}); !warned {
+			log.Printf("[nodeloom] WARNING: %v. Trace returned a halted trace; check trace.IsHalted() or use TraceWithControl.", err)
+		}
+	} else {
+		// Warn again if the agent is stopped a second time after a resume.
+		c.haltWarned.Delete(agentName)
+	}
 	return t
 }
 

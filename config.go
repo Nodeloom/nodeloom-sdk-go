@@ -2,14 +2,12 @@ package nodeloom
 
 import (
 	"fmt"
-	"log"
-	"strings"
 	"time"
 )
 
 const (
 	// SDKVersion is the version of this SDK.
-	SDKVersion = "0.12.0"
+	SDKVersion = "0.12.1"
 
 	// SDKLanguage identifies the language of this SDK in telemetry payloads.
 	SDKLanguage = "go"
@@ -41,13 +39,23 @@ type Config struct {
 	ControlPollInterval time.Duration
 }
 
-// String returns a human-readable representation of Config with the API key masked.
-func (c *Config) String() string {
-	maskedKey := "***"
-	if len(c.APIKey) > 6 {
-		maskedKey = c.APIKey[:6] + "***"
-	}
-	return fmt.Sprintf("Config{Endpoint:%s, APIKey:%s, Environment:%s}", c.Endpoint, maskedKey, c.Environment)
+// String returns a human-readable representation of Config with the API key
+// masked. It has a value receiver so that both Config and *Config print safely.
+func (c Config) String() string {
+	return fmt.Sprintf("Config{Endpoint:%s, APIKey:%s, Environment:%s, AgentVersion:%s, BatchSize:%d, FlushInterval:%s, MaxQueueSize:%d, MaxRetries:%d, ShutdownWait:%s, ControlPollInterval:%s}",
+		c.Endpoint, maskSecret(c.APIKey), c.Environment, c.AgentVersion, c.BatchSize, c.FlushInterval, c.MaxQueueSize, c.MaxRetries, c.ShutdownWait, c.ControlPollInterval)
+}
+
+// GoString is used by %#v. The API key is masked.
+func (c Config) GoString() string {
+	return fmt.Sprintf("nodeloom.Config{Endpoint:%q, APIKey:%q, Environment:%q, AgentVersion:%q, BatchSize:%d, FlushInterval:%d, MaxQueueSize:%d, MaxRetries:%d, ShutdownWait:%d, ControlPollInterval:%d}",
+		c.Endpoint, maskSecret(c.APIKey), c.Environment, c.AgentVersion, c.BatchSize, int64(c.FlushInterval), c.MaxQueueSize, c.MaxRetries, int64(c.ShutdownWait), int64(c.ControlPollInterval))
+}
+
+// Format implements fmt.Formatter so that every verb, including %+v, masks
+// the API key.
+func (c Config) Format(f fmt.State, verb rune) {
+	writeRedacted(f, verb, c.String(), c.GoString())
 }
 
 func defaultConfig(apiKey string) Config {
@@ -71,9 +79,7 @@ type Option func(*Config)
 func WithEndpoint(endpoint string) Option {
 	return func(c *Config) {
 		c.Endpoint = endpoint
-		if !strings.HasPrefix(endpoint, "https://") && !strings.Contains(endpoint, "localhost") && !strings.Contains(endpoint, "127.0.0.1") {
-			log.Printf("[nodeloom] WARNING: endpoint '%s' does not use HTTPS. API keys will be sent in plaintext.", endpoint)
-		}
+		warnIfInsecure(endpoint, "API keys")
 	}
 }
 
