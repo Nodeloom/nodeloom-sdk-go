@@ -72,6 +72,7 @@ func NewPassClient(token, endpoint string) (*PassClient, error) {
 	if endpoint == "" {
 		endpoint = defaultEndpoint
 	}
+	warnIfInsecure(endpoint, "The pass")
 	return &PassClient{
 		token: token,
 		url:   strings.TrimRight(endpoint, "/") + "/gw/ask",
