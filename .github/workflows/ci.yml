@@ -14,6 +14,18 @@ permissions:
   contents: read
 
 jobs:
+  release-notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A new SDKVersion needs its hand-written notes in the same change.
+      - name: Check the notes for SDKVersion in config.go
+        run: |
+          version="$(sed -n 's/^[[:space:]]*SDKVersion = "\(.*\)"$/\1/p' config.go)"
+          bash scripts/check-release-notes.sh "$version"
+
   test:
     runs-on: ubuntu-latest
     strategy:
