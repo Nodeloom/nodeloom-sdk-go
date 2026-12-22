@@ -166,12 +166,21 @@ func (r *ControlRegistry) Update(payload *AgentControlPayload) {
 	revision := payload.Revision
 	halted := payload.Halted
 
-	// Team-wide flag is only mutated by team-source payloads with fresh revisions.
-	// Agent-source payloads never touch team state — this prevents a piggy-backed
-	// agent response arriving late from clobbering a team halt issued after it.
+	// The team-wide flag only moves on payloads with fresh revisions, so a
+	// piggy-backed response arriving late cannot clobber a team halt issued
+	// after it.
 	if source == HaltSourceTeam && revision >= r.teamRevision {
 		r.teamHalted = halted
 		r.teamHaltReason = payload.HaltReason
+		r.teamRevision = revision
+	} else if source != HaltSourceTeam && r.teamHalted && revision >= r.teamRevision {
+		// The backend reports a team stop with halt_source "team" for as long as
+		// it lasts. A payload at least as new as the stop that names another
+		// source ("none" or "agent") means the team was resumed. The team
+		// revision dominates the composite revision, so a stale payload from
+		// before the stop always carries a lower revision and cannot clear it.
+		r.teamHalted = false
+		r.teamHaltReason = ""
 		r.teamRevision = revision
 	}
 

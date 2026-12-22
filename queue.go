@@ -1,12 +1,20 @@
 package nodeloom
 
-import "log"
+import (
+	"log"
+	"sync/atomic"
+)
 
 // queue is a bounded, channel-based event queue. It is safe for concurrent use
 // because Go channels handle synchronization internally.
 type queue struct {
-	ch chan *TelemetryEvent
+	ch      chan *TelemetryEvent
+	dropped atomic.Uint64
 }
+
+// dropLogEvery is how often a full queue is reported: the first dropped
+// event, then every dropLogEvery-th, so a burst cannot flood the logs.
+const dropLogEvery = 1000
 
 // newQueue creates a bounded queue with the given capacity.
 func newQueue(capacity int) *queue {
@@ -16,13 +24,21 @@ func newQueue(capacity int) *queue {
 }
 
 // enqueue adds an event to the queue. If the queue is full the event is
-// silently dropped and a warning is logged. This method never blocks.
+// dropped, and a warning is logged for the first drop and then every
+// dropLogEvery-th. This method never blocks.
 func (q *queue) enqueue(event *TelemetryEvent) {
 	select {
 	case q.ch <- event:
 	default:
-		log.Printf("[nodeloom] queue full (capacity %d), dropping event type=%s", cap(q.ch), event.Type)
+		if n := q.dropped.Add(1); n == 1 || n%dropLogEvery == 0 {
+			log.Printf("[nodeloom] queue full (capacity %d), dropping event type=%s (%d dropped so far)", cap(q.ch), event.Type, n)
+		}
 	}
+}
+
+// droppedCount returns how many events were dropped because the queue was full.
+func (q *queue) droppedCount() uint64 {
+	return q.dropped.Load()
 }
 
 // drain reads all currently buffered events (up to max) without blocking.

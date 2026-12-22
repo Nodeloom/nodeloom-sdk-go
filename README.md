@@ -196,7 +196,9 @@ if errors.Is(err, nodeloom.ErrAgentHalted) {
 defer trace.End(nodeloom.StatusSuccess)
 ```
 
-`Trace` does not return an error. Check `trace.IsHalted()` when you use it.
+`Trace` does not return an error. Check `trace.IsHalted()` when you use it. If you forget, the SDK logs a warning the first time it hands out a stopped trace for an agent.
+
+The stop is cooperative and cached. Your code has to check it, and the SDK only knows the last answer it got from NodeLoom. If NodeLoom can't be reached, the SDK treats the agent as not stopped, so your agent keeps running. Passes are different: they are checked on the server for every call, so a stopped pass is refused even when the SDK is out of date.
 
 A program that has just started does not know about an earlier stop until its first batch. Call `client.Api().GetAgentControl("my-agent")` first if that matters.
 
